@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SMZ Trading Mileage</title>
+    <style>
+        body { font-family: sans-serif; padding: 20px; background: #f4f4f4; margin: 0; }
+        
+        /* PIN Screen Styles */
+        #loginScreen { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #333; color: white; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; }
+        #loginScreen input { width: 200px; text-align: center; font-size: 24px; letter-spacing: 10px; padding: 10px; margin-bottom: 20px; border-radius: 8px; border: none; }
+        #loginScreen button { width: 200px; padding: 12px; background: #007bff; color: white; font-size: 18px; border: none; border-radius: 8px; cursor: pointer; }
+        #loginError { color: #ff4d4d; margin-top: 10px; display: none; }
+
+        /* Main App Styles */
+        #appContent { display: none; } /* Hidden until unlocked */
+        .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        select, input, button { width: 100%; padding: 12px; margin: 8px 0; border-radius: 6px; border: 1px solid #ccc; font-size: 16px; box-sizing: border-box; }
+        .btn-start { background: #28a745; color: white; font-weight: bold; border: none; cursor: pointer; }
+        .btn-stop { background: #dc3545; color: white; font-weight: bold; border: none; cursor: pointer; display: none; }
+        .btn-export { background: #007bff; color: white; font-weight: bold; border: none; cursor: pointer; margin-top: 20px; }
+        #status { text-align: center; margin: 10px 0; font-weight: bold; color: #555; }
+        #distanceDisplay { font-size: 2.5em; text-align: center; margin: 10px 0; color: #333; }
+    </style>
+</head>
+<body>
+
+<div id="loginScreen">
+    <h2>Enter PIN</h2>
+    <input type="password" id="pinInput" maxlength="4" placeholder="••••">
+    <button onclick="checkPin()">Unlock App</button>
+    <div id="loginError">Incorrect PIN. Try again.</div>
+</div>
+
+<div id="appContent" class="card">
+    <h2>SMZ Trading Trips</h2>
+    <label>Select Vehicle:</label>
+    <select id="vehicle">
+        <option value="Honda Odyssey">Honda Odyssey</option>
+        <option value="Toyota Highlander">Toyota Highlander</option>
+    </select>
+
+    <input type="text" id="purpose" placeholder="Trip Purpose (e.g. Client Delivery)">
+    
+    <div id="distanceDisplay">0.00 km</div>
+    <div id="status">Ready</div>
+
+    <button id="startBtn" class="btn-start" onclick="startTracking()">Start Trip</button>
+    <button id="stopBtn" class="btn-stop" onclick="stopTracking()">Stop & Save Trip</button>
+    
+    <button class="btn-export" onclick="exportData()">Download CSV (for CRA)</button>
+</div>
+
+<script>
+    // --- SECURITY LOGIC ---
+    const SECRET_PIN = "9635"; // CHANGE THIS NUMBER TO YOUR DESIRED PIN
+
+    function checkPin() {
+        const enteredPin = document.getElementById('pinInput').value;
+        if (enteredPin === SECRET_PIN) {
+            document.getElementById('loginScreen').style.display = 'none';
+            document.getElementById('appContent').style.display = 'block';
+        } else {
+            document.getElementById('loginError').style.display = 'block';
+            document.getElementById('pinInput').value = '';
+        }
+    }
+
+    // --- GPS TRACKING LOGIC ---
+    let watchId = null;
+    let totalDistanceKm = 0;
+    let lastPosition = null;
+
+    function toRad(value) { return value * Math.PI / 180; }
+
+    function calculateDistance(lat1, lon1, lat2, lon2) {
+        const R = 6371;
+        const dLat = toRad(lat2 - lat1);
+        const dLon = toRad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                  Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                  Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return R * c;
+    }
+
+    function startTracking() {
+        if (!navigator.geolocation) {
+            alert("Geolocation is not supported.");
+            return;
+        }
+
+        totalDistanceKm = 0;
+        lastPosition = null;
+        document.getElementById('distanceDisplay').innerText = "0.00 km";
+        document.getElementById('status').innerText = "Acquiring GPS...";
+        document.getElementById('startBtn').style.display = "none";
+        document.getElementById('stopBtn').style.display = "block";
+
+        watchId = navigator.geolocation.watchPosition(
+            (position) => {
+                if (position.coords.accuracy > 30) return;
+                document.getElementById('status').innerText = "Tracking active...";
+
+                if (lastPosition) {
+                    const dist = calculateDistance(
+                        lastPosition.coords.latitude, lastPosition.coords.longitude,
+                        position.coords.latitude, position.coords.longitude
+                    );
+                    totalDistanceKm += dist;
+                    document.getElementById('distanceDisplay').innerText = totalDistanceKm.toFixed(2) + " km";
+                }
+                lastPosition = position;
+            },
+            (error) => { document.getElementById('status').innerText = "GPS Error: " + error.message; },
+            { enableHighAccuracy: true, maximumAge: 0, timeout: 5000 }
+        );
+    }
+
+    function stopTracking() {
+        if (watchId) {
+            navigator.geolocation.clearWatch(watchId);
+            watchId = null;
+        }
+
+        document.getElementById('status').innerText = "Trip Saved!";
+        document.getElementById('startBtn').style.display = "block";
+        document.getElementById('stopBtn').style.display = "none";
+
+        const trip = {
+            date: new Date().toLocaleDateString(),
+            vehicle: document.getElementById('vehicle').value,
+            purpose: document.getElementById('purpose').value || "Business",
+            totalKm: totalDistanceKm.toFixed(2)
+        };
+
+        let logs = JSON.parse(localStorage.getItem('mileageLogs')) || [];
+        logs.push(trip);
+        localStorage.setItem('mileageLogs', JSON.stringify(logs));
+        document.getElementById('purpose').value = '';
+    }
+
+    function exportData() {
+        let logs = JSON.parse(localStorage.getItem('mileageLogs')) || [];
+        let csv = "Date,Vehicle,Purpose,Total KM\n";
+        logs.forEach(log => { csv += `${log.date},${log.vehicle},${log.purpose},${log.totalKm}\n`; });
+        
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.setAttribute('href', url);
+        a.setAttribute('download', 'SMZ_Mileage_Logs.csv');
+        a.click();
+    }
+</script>
+</body>
+</html>
